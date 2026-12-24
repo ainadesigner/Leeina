@@ -66,13 +66,13 @@ function searchFromHome(term){
   activeCategory='전체';
   $('#q').value=q;
   $('#aiFilter').value=$('#scopeFilter').value='all';
-  $('#statusFilter').value=q?'all':'open';
+  $('#statusFilter').value='open';
   go('explore');
   $('#q').focus();
 }
 function setView(mode){viewMode=mode;storage.setItem('aich_view',mode);$('#all').classList.toggle('listView',mode==='list');for(const type of ['grid','list']){const b=$('#'+type+'View');b.classList.toggle('on',mode===type);b.setAttribute('aria-pressed',String(mode===type))}}
 function closeDetail(){if(!$('#detailModal').classList.contains('open'))return;$('#detailModal').classList.remove('open');document.body.classList.remove('modalOpen');const fallback=activeDetail?$$('.screen.active .card').find(c=>c.dataset.id===activeDetail.id)?.querySelector('.cardTitle'):null;const returnTo=lastFocus?.isConnected?lastFocus:fallback;requestAnimationFrame(()=>{const target=returnTo?.isConnected?returnTo:fallback;target?.focus({preventScroll:true})});activeDetail=null}
-function paintDetailSave(){const b=$('#detailSave');if(!b||!activeDetail)return;const on=saved.has(activeDetail.id);b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));b.innerHTML=icon('bookmark')+(on?'저장됨':'저장하기');b.disabled=pendingSaves.has(activeDetail.id)}
+function paintDetailSave(){const b=$('#detailSave');if(!b||!activeDetail)return;const on=saved.has(saveKey(activeDetail.id));b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));b.innerHTML=icon('bookmark')+(on?'저장됨':'저장하기');b.disabled=pendingSaves.has(activeDetail.id)}
 function renderFilters(){const values=[['q',$('#q').value.trim()],['category',activeCategory==='전체'?'':activeCategory],['aiFilter',$('#aiFilter').value==='all'?'':$('#aiFilter').selectedOptions[0].text],['scopeFilter',$('#scopeFilter').value==='all'?'':$('#scopeFilter').selectedOptions[0].text],['statusFilter',$('#statusFilter').value==='open'?'':$('#statusFilter').selectedOptions[0].text]];$('#activeFilters').innerHTML=values.filter(([,v])=>v).map(([k,v])=>'<button class="filterChip" data-clear="'+k+'" aria-label="'+esc(v)+' 조건 해제">'+esc(v)+' ×</button>').join('')}
 
 let monthCheckins=0;
@@ -114,8 +114,23 @@ function categorize(x,p){const direct=pick(x,'primary_ai_category')||pick(p,'pri
 function dateOnly(v){return /^\d{4}-\d{2}-\d{2}$/.test(String(v||''))}
 function deadlineDateKey(v){if(!v)return '';if(dateOnly(v))return String(v);if(deadlineKeyCache.has(v))return deadlineKeyCache.get(v);const dt=new Date(v),key=isNaN(dt)?'':kstDate(dt);deadlineKeyCache.set(v,key);return key}
 function days(d){const key=deadlineDateKey(d);if(!key)return null;const [y,m,day]=key.split('-').map(Number),[ty,tm,td]=kstToday().split('-').map(Number);return Math.round((Date.UTC(y,m-1,day)-Date.UTC(ty,tm-1,td))/86400000)}
-function isExpired(d){if(!d)return false;if(dateOnly(d))return String(d)<kstToday();const dt=new Date(d);return !isNaN(dt)&&dt<new Date()}
+// Only confirmed deadlines qualify. A date without a time stays visible through that KST date.
+function deadlineBoundary(d){
+  if(!d)return NaN;
+  if(!dateOnly(d))return Date.parse(d);
+  const start=Date.parse(d+'T00:00:00+09:00');
+  return Number.isFinite(start)&&kstDate(new Date(start))===d?start+86400000:NaN;
+}
+function isExpired(d){return !(deadlineBoundary(d)>Date.now())}
+function isOpen(c){return !!c && !isExpired(c.deadline) && aiLabel(c.ai)!=='AI 사용 불가'}
+function canonical(id){return window.AICHAvailability?window.AICHAvailability.canonical(id):id}
+function saveKey(id){return Array.from(saved).find(k=>canonical(k)===id)||id}
 function dLabel(d){if(isExpired(d))return '마감';const n=days(d);if(n===null)return '일정 확인';if(n===0)return '오늘 마감';return 'D-'+n}
+function deadlineDetail(v){
+  const date=deadlineText(v);
+  if(dateOnly(v))return date+' (마감 시각 미공개)';
+  return date+' '+new Date(Date.parse(v)+KST_OFFSET_MS).toISOString().slice(11,16)+' (한국 시간)';
+}
 function deadlineText(v){const key=deadlineDateKey(v);if(!key)return '모집 일정 확인';return key.replace(/-/g,'. ')}
 function aiLabel(v){v=String(v).toLowerCase();if(v.includes('필수')||v.includes('required'))return 'AI 필수';if(/사용 가능|편집 가능|활용 가능/.test(v)||v.includes('allowed')||v==='가능')return 'AI 사용 가능';if(v.includes('일부')||v.includes('limited'))return 'AI 일부 허용';if(v.includes('불가')||v.includes('prohibited'))return 'AI 사용 불가';return 'AI 규정 확인필요'}
 function aiClass(v){const l=aiLabel(v);return l==='AI 규정 확인필요'||l==='AI 사용 불가'?'':'ai'}
@@ -135,20 +150,20 @@ function shortPrize(c){if(!c.prizeScore)return'';const s=c.prize&&!/정보 없�
 function categoryItems(items){return activeCategory==='전체'?items:items.filter(c=>c.category===activeCategory)}
 function setExploreView({scope='all',sort='recommended'}={}){activeCategory='전체';$('#q').value='';$('#aiFilter').value='all';$('#scopeFilter').value=scope;$('#statusFilter').value='open';$('#sortFilter').value=sort;sortMode=sort;storage.setItem('aich_sort',sortMode);visibleCount=24;go('explore')}
 function enhanceLayout(){setView(viewMode);if(!['recommended','deadline','prize','newest'].includes(sortMode))sortMode='recommended'}
-function card(c){const n=days(c.deadline),closed=isExpired(c.deadline),urgent=!closed&&n!==null&&n>=0&&n<=7,img=safeUrl(c.image),prize=shortPrize(c),on=saved.has(c.id);return `<article class="card" data-id="${esc(c.id)}"><div class="poster"><div class="fallback"><b>AI / HUB</b><span>${esc(c.category)}</span></div>${img?`<img src="${esc(img)}" alt="${esc(c.title)} 포스터" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:''}</div><div class="cardBody"><div class="cardTags"><span class="badge category">${esc(c.category)}</span><span class="badge ${aiClass(c.ai)}">${aiLabel(c.ai)}</span>${c.global?'<span class="badge global">GLOBAL</span>':''}</div><h3><a class="cardTitle" href="/contests/${esc(encodeURIComponent(c.id))}">${esc(c.title)}</a></h3><div class="host" title="${esc(c.host||c.country)}">${esc(c.host||c.country||'주최기관 확인')}</div><div class="prizeLine" title="${esc(c.prize||c.benefit)}">${prize?'혜택 · '+esc(prize):'혜택은 공식 요강에서 확인하세요'}</div><div class="cardFoot"><span class="deadline">${esc(deadlineText(c.deadline))}${deadlineDateKey(c.deadline)?' 마감':''}</span><span class="dday ${urgent?'urgent':''} ${closed?'closed':''}">${dLabel(c.deadline)}</span></div></div><button class="save ${on?'on':''}" data-save="${esc(c.id)}" aria-label="${esc(c.title)} ${on?'저장 취소':'저장'}" aria-pressed="${on}" ${pendingSaves.has(c.id)?'disabled':''}>${icon('bookmark')}</button></article>`}
+function card(c){const n=days(c.deadline),closed=isExpired(c.deadline),urgent=!closed&&n!==null&&n>=0&&n<=7,img=safeUrl(c.image),prize=shortPrize(c),on=saved.has(saveKey(c.id));return `<article class="card" data-id="${esc(c.id)}"><div class="poster"><div class="fallback"><b>AI / HUB</b><span>${esc(c.category)}</span></div>${img?`<img src="${esc(img)}" alt="${esc(c.title)} 포스터" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:''}</div><div class="cardBody"><div class="cardTags"><span class="badge category">${esc(c.category)}</span><span class="badge ${aiClass(c.ai)}">${aiLabel(c.ai)}</span>${c.global?'<span class="badge global">GLOBAL</span>':''}</div><h3><a class="cardTitle" href="/contests/${esc(encodeURIComponent(c.id))}">${esc(c.title)}</a></h3><div class="host" title="${esc(c.host||c.country)}">${esc(c.host||c.country||'주최기관 확인')}</div><div class="prizeLine" title="${esc(c.prize||c.benefit)}">${prize?'혜택 · '+esc(prize):'혜택은 공식 요강에서 확인하세요'}</div><div class="cardFoot"><span class="deadline">${esc(deadlineText(c.deadline))}${deadlineDateKey(c.deadline)?' 마감':''}</span><span class="dday ${urgent?'urgent':''} ${closed?'closed':''}">${dLabel(c.deadline)}</span></div></div><button class="save ${on?'on':''}" data-save="${esc(c.id)}" aria-label="${esc(c.title)} ${on?'저장 취소':'저장'}" aria-pressed="${on}" ${pendingSaves.has(c.id)?'disabled':''}>${icon('bookmark')}</button></article>`}
 function categories(){for(const id of ['homeCategories','exploreCategories']){const e=document.getElementById(id);if(e)e.innerHTML=CATEGORIES.map(c=>'<button class="cat '+(c===activeCategory?'on':'')+'" data-cat="'+c+'" aria-pressed="'+(c===activeCategory)+'">'+c+'</button>').join('')}const marks=['⊞','▷','▧','✎','▣','⌘','◎'];$('#sideCategories').innerHTML=CATEGORIES.slice(1).map((c,i)=>'<button data-cat="'+c+'" data-side-category class="'+(c===activeCategory?'on':'')+'" aria-pressed="'+(c===activeCategory)+'"><span class="sideCategoryIcon" aria-hidden="true">'+marks[i+1]+'</span>'+c+'</button>').join('')}
 function isKorea(c){if(c.countryCode)return c.countryCode.toUpperCase()==='KR';return /korea|대한민국|한국|south korea|\bkr\b/i.test((c.country||'')+' '+(c.host||''))}
-function openItems(){return contests.filter(c=>aiLabel(c.ai)!=='AI 사용 불가'&&!isExpired(c.deadline))}
-function filtered(){const q=($('#q').value||'').trim().toLocaleLowerCase(),ai=$('#aiFilter').value,scope=$('#scopeFilter').value,status=$('#statusFilter').value,mode=$('#sortFilter').value||sortMode;const rows=contests.filter(c=>{if(aiLabel(c.ai)==='AI 사용 불가')return false;const expired=isExpired(c.deadline),n=days(c.deadline);if(status==='closed'&&!expired)return false;if(!['all','closed'].includes(status)&&expired)return false;if(status==='week'&&(n===null||n<0||n>7))return false;if(status==='month'&&(n===null||n<0||n>30))return false;const text=(c.title+' '+c.searchTerms+' '+c.host+' '+c.summary+' '+c.category+' '+c.country+' '+c.prize).toLocaleLowerCase();if(q&&!q.split(/\s+/).every(part=>text.includes(part)))return false;if(activeCategory!=='전체'&&c.category!==activeCategory)return false;const label=aiLabel(c.ai);if(ai==='ready'&&!['AI 필수','AI 사용 가능','AI 일부 허용'].includes(label))return false;const labels={required:'AI 필수',allowed:'AI 사용 가능',limited:'AI 일부 허용',unclear:'AI 규정 확인필요'};if(labels[ai]&&label!==labels[ai])return false;if(scope==='global'&&!c.global)return false;if(scope==='korea'&&!isKorea(c))return false;if(scope==='overseas'&&isKorea(c))return false;return true});const sorted=sortItems(rows,mode);
-  if(status==='all'&&q)sorted.sort((a,b)=>Number(isExpired(a.deadline))-Number(isExpired(b.deadline)));
-  return sorted;
+function openItems(){return contests.filter(isOpen)}
+function filtered(){const q=($('#q').value||'').trim().toLocaleLowerCase(),ai=$('#aiFilter').value,scope=$('#scopeFilter').value,status=$('#statusFilter').value,mode=$('#sortFilter').value||sortMode;const rows=openItems().filter(c=>{const n=days(c.deadline);if(status==='week'&&(n===null||n<0||n>7))return false;if(status==='month'&&(n===null||n<0||n>30))return false;const text=(c.title+' '+c.searchTerms+' '+c.host+' '+c.summary+' '+c.category+' '+c.country+' '+c.prize).toLocaleLowerCase();if(q&&!q.split(/\s+/).every(part=>text.includes(part)))return false;if(activeCategory!=='전체'&&c.category!==activeCategory)return false;const label=aiLabel(c.ai);if(ai==='ready'&&!['AI 필수','AI 사용 가능','AI 일부 허용'].includes(label))return false;const labels={required:'AI 필수',allowed:'AI 사용 가능',limited:'AI 일부 허용',unclear:'AI 규정 확인필요'};if(labels[ai]&&label!==labels[ai])return false;if(scope==='global'&&!c.global)return false;if(scope==='korea'&&!isKorea(c))return false;if(scope==='overseas'&&isKorea(c))return false;return true});return sortItems(rows,mode);
 }
-function render(){categories();renderFilters();const f=filtered();$('#resultCount').textContent=f.length.toLocaleString('ko-KR');$('#prizeGuide').hidden=$('#sortFilter').value!=='prize';const noRows=loadState==='loading'?empty('기회를 불러오고 있어요.','연결이 느리면 간편 목록을 이용해 보세요.','<a href="/opportunities">간편 목록 열기 ↗</a>'):loadState==='error'?empty(contests.length?'나머지 목록을 불러오지 못했어요.':'기회 목록을 불러오지 못했어요.','연결을 확인하고 다시 시도해 주세요.','<button data-retry>다시 불러오기</button><a href="/opportunities">간편 목록 열기 ↗</a>'):empty('조건에 맞는 기회가 없어요.','검색어를 바꾸거나 필터를 조금 넓혀 보세요.','<button data-reset>필터 초기화</button>');$('#all').innerHTML=f.length?f.slice(0,visibleCount).map(card).join(''):noRows;$('#loadMore').hidden=f.length<=visibleCount;$('#shownCount').textContent=f.length?Math.min(visibleCount,f.length)+' / '+f.length+'개 확인 중':'';const allOpen=openItems(),open=categoryItems(allOpen),picks=chooseDaily(open,6),deadlines=sortItems(open.filter(c=>days(c.deadline)!==null),'deadline').slice(0,4),globals=chooseDaily(open.filter(c=>c.global),3);$('#openCount').textContent=loadState==='ready'?allOpen.length.toLocaleString('ko-KR'):allOpen.length?allOpen.length+'+':'—';$('#dailyPicks').innerHTML=picks.length?picks.map(card).join(''):noRows;$('#deadlineGrid').innerHTML=deadlines.length?deadlines.map(card).join(''):loadState==='ready'?empty('마감일이 등록된 기회가 없어요.','다른 분야의 기회도 살펴보세요.'):noRows;$('#globalGrid').innerHTML=globals.length?globals.map(card).join(''):loadState==='ready'?empty('이 분야의 글로벌 기회를 준비 중이에요.','전체 분야에서 더 많은 기회를 살펴보세요.'):noRows;renderSaved(noRows);setView(viewMode);bindCards();paintDetailSave()}
+function render(){
+  if(activeDetail&&!isOpen(activeDetail))closeDetail();
+  categories();renderFilters();const f=filtered();$('#resultCount').textContent=f.length.toLocaleString('ko-KR');$('#prizeGuide').hidden=$('#sortFilter').value!=='prize';const noRows=loadState==='loading'?empty('기회를 불러오고 있어요.','연결이 느리면 간편 목록을 이용해 보세요.','<a href="/opportunities">간편 목록 열기 ↗</a>'):loadState==='error'?empty(contests.length?'나머지 목록을 불러오지 못했어요.':'기회 목록을 불러오지 못했어요.','연결을 확인하고 다시 시도해 주세요.','<button data-retry>다시 불러오기</button><a href="/opportunities">간편 목록 열기 ↗</a>'):empty('조건에 맞는 기회가 없어요.','검색어를 바꾸거나 필터를 조금 넓혀 보세요.','<button data-reset>필터 초기화</button>');$('#all').innerHTML=f.length?f.slice(0,visibleCount).map(card).join(''):noRows;$('#loadMore').hidden=f.length<=visibleCount;$('#shownCount').textContent=f.length?Math.min(visibleCount,f.length)+' / '+f.length+'개 확인 중':'';const allOpen=openItems(),open=categoryItems(allOpen),picks=chooseDaily(open,6),deadlines=sortItems(open.filter(c=>days(c.deadline)!==null),'deadline').slice(0,4),globals=chooseDaily(open.filter(c=>c.global),3);$('#openCount').textContent=loadState==='ready'?allOpen.length.toLocaleString('ko-KR'):allOpen.length?allOpen.length+'+':'—';$('#dailyPicks').innerHTML=picks.length?picks.map(card).join(''):noRows;$('#deadlineGrid').innerHTML=deadlines.length?deadlines.map(card).join(''):loadState==='ready'?empty('마감일이 등록된 기회가 없어요.','다른 분야의 기회도 살펴보세요.'):noRows;$('#globalGrid').innerHTML=globals.length?globals.map(card).join(''):loadState==='ready'?empty('이 분야의 글로벌 기회를 준비 중이에요.','전체 분야에서 더 많은 기회를 살펴보세요.'):noRows;renderSaved(noRows);setView(viewMode);bindCards();paintDetailSave()}
 function renderSaved(noRows){
-  const visible=sortItems(contests.filter(c=>saved.has(c.id)),'deadline');
-  const missing=loadState==='ready'?saved.size-visible.length:0;
+  const visible=sortItems(openItems().filter(c=>saved.has(saveKey(c.id))),'deadline');
+  const missing=loadState==='ready'?new Set(Array.from(saved,canonical)).size-visible.length:0;
   const messages=[];
-  if(missing>0)messages.push('지금 공개 목록에서 볼 수 없는 저장 항목이 '+missing+'개 있어요.');
+  if(missing>0)messages.push('마감되었거나 지금 접수할 수 없는 저장 항목이 '+missing+'개 있어요.');
   if(savedSyncFailed)messages.push('계정의 저장 목록을 불러오지 못했어요.');
   const notice=messages.length?'<div class="empty" role="status">'+esc(messages.join(' '))+(savedSyncFailed?'<button data-sync>다시 시도</button>':'')+'</div>':'';
   const fallback=savedLoading?empty('저장 목록을 불러오고 있어요.','잠시만 기다려 주세요.'):saved.size&&loadState!=='ready'?noRows:
@@ -159,10 +174,11 @@ function renderSaved(noRows){
 function bindCards(){$$('[data-save]').forEach(b=>b.onclick=e=>{e.stopPropagation();const id=b.dataset.save;toggleSave(id);requestAnimationFrame(()=>$$('.screen.active [data-save]').find(el=>el.dataset.save===id)?.focus({preventScroll:true}))});$$('.card').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-save]'))return;const link=e.target.closest('a');if(link&&(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0))return;if(link)e.preventDefault();lastFocus=e.target.closest('button,a')||el.querySelector('.cardTitle');showDetail(contests.find(c=>c.id===el.dataset.id))});$$('.poster img').forEach(img=>{img.onload=()=>img.classList.add('loaded');img.onerror=()=>{img.hidden=true};if(img.complete&&img.naturalWidth)img.classList.add('loaded')})}
 async function toggleSave(id){
   if(pendingSaves.has(id))return;
-  const owner=currentUser?.id, list=saved, adding=!list.has(id);
+  if(!isOpen(contests.find(c=>c.id===id))){render();return}
+  const owner=currentUser?.id, list=saved, key=saveKey(id), adding=!list.has(key);
   if(owner && savedLoading){toast('저장 목록을 불러오는 중이에요. 잠시 후 다시 시도해 주세요.');return}
   if(owner && savedSyncFailed){toast('먼저 저장 목록을 다시 불러와 주세요.');return}
-  adding?list.add(id):list.delete(id);
+  adding?list.add(key):list.delete(key);
   savedRevision++;
   const success=adding?'관심 있는 기회를 저장했어요.':'저장 목록에서 삭제했어요.';
   if(!owner){
@@ -176,12 +192,12 @@ async function toggleSave(id){
   try{
     const r=adding
       ? await req('/rest/v1/saved_contests?on_conflict=user_id,contest_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates'},body:JSON.stringify({user_id:owner,contest_id:id})})
-      : await req('/rest/v1/saved_contests?user_id=eq.'+encodeURIComponent(owner)+'&contest_id=eq.'+encodeURIComponent(id),{method:'DELETE'});
+      : await req('/rest/v1/saved_contests?user_id=eq.'+encodeURIComponent(owner)+'&contest_id=eq.'+encodeURIComponent(key),{method:'DELETE'});
     if(!r.ok)throw Error('save '+r.status);
     if(saved===list)toast(success);
   }catch{
     if(saved===list){
-      adding?list.delete(id):list.add(id);
+      adding?list.delete(key):list.add(key);
       toast('계정에 저장하지 못했어요. 다시 시도해 주세요.');
     }
   }finally{
@@ -191,21 +207,21 @@ async function toggleSave(id){
     }
   }
 }
-function showDetail(c){if(!c)return;activeDetail=c;const img=safeUrl(c.image),url=safeUrl(c.source)||safeUrl(c.url),apply=applicationLink(c.url);
+function showDetail(c){if(!isOpen(c)){render();return}activeDetail=c;const img=safeUrl(c.image),url=safeUrl(c.source)||safeUrl(c.url),apply=applicationLink(c.url);
   const extra=apply&&apply!==url?'<p class="detailHelp"><a href="'+esc(apply)+'" target="_blank" rel="noopener noreferrer">'+(apply.startsWith('mailto:')?'이메일 접수처 · '+esc(apply.slice(7)):'신청 페이지 바로가기 ↗')+'</a></p>':'';
-  $('#detailBody').innerHTML=`<div class="detailLayout"><div class="detailVisual">${img?`<img class="detailPoster" src="${esc(img)}" alt="${esc(c.title)} 포스터" referrerpolicy="no-referrer">`:'<div class="fallback"><b>AI / HUB</b><span>'+esc(c.category)+'</span></div>'}<p class="detailHelp">일정과 참가 조건은 변경될 수 있습니다.<br>지원 전 공식 모집요강을 확인해 주세요.</p></div><div class="detailContent"><div class="cardTags"><span class="badge ${aiClass(c.ai)}">${aiLabel(c.ai)}</span><span class="badge category">${esc(c.category)}</span><span class="dday ${isExpired(c.deadline)?'closed':''}">${dLabel(c.deadline)}</span></div><h2 id="detailTitle" class="detailTitle">${esc(c.title)}</h2><div class="detailBlock"><small>주최 · 모집 지역</small>${esc(c.host||'주최기관 확인')}${c.country?' · '+esc(c.country):''}</div><div class="detailBlock"><small>모집 마감</small>${esc(deadlineText(c.deadline))} · ${dLabel(c.deadline)}</div><div class="detailBlock"><small>어떤 기회인가요?</small>${esc(c.summary||'자세한 내용은 공식 모집요강을 확인해 주세요.')}</div><div class="detailBlock"><small>AI 사용 조건</small>${aiLabel(c.ai)}</div>${c.eligibility?'<div class="detailBlock"><small>참가 자격</small>'+esc(c.eligibility)+'</div>':''}${c.benefit||c.prize?'<div class="detailBlock"><small>상금 · 혜택</small>'+esc(c.benefit||c.prize)+'</div>':''}<p class="detailHelp"><a href="/contests/${esc(encodeURIComponent(c.id))}">이 공모전 상세 페이지 열기 ↗</a></p>${extra}<div class="detailActions"><button id="detailSave" class="detailSave" aria-pressed="false"></button>${url?'<a class="apply" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">공식 모집요강 보기 ↗</a>':'<span class="detailApplyUnavailable">공식 링크 확인이 필요해요.</span>'}</div></div></div>`;paintDetailSave();$('#detailSave').onclick=()=>toggleSave(c.id);const poster=$('.detailPoster');if(poster)poster.onerror=()=>{poster.hidden=true};$('#detailModal').classList.add('open');document.body.classList.add('modalOpen');$('.sheet').scrollTop=0;$('#detailClose').focus()}
+  $('#detailBody').innerHTML=`<div class="detailLayout"><div class="detailVisual">${img?`<img class="detailPoster" src="${esc(img)}" alt="${esc(c.title)} 포스터" referrerpolicy="no-referrer">`:'<div class="fallback"><b>AI / HUB</b><span>'+esc(c.category)+'</span></div>'}<p class="detailHelp">일정과 참가 조건은 변경될 수 있습니다.<br>지원 전 공식 모집요강을 확인해 주세요.</p></div><div class="detailContent"><div class="cardTags"><span class="badge ${aiClass(c.ai)}">${aiLabel(c.ai)}</span><span class="badge category">${esc(c.category)}</span><span class="dday ${isExpired(c.deadline)?'closed':''}">${dLabel(c.deadline)}</span></div><h2 id="detailTitle" class="detailTitle">${esc(c.title)}</h2><div class="detailBlock"><small>주최 · 모집 지역</small>${esc(c.host||'주최기관 확인')}${c.country?' · '+esc(c.country):''}</div><div class="detailBlock"><small>모집 마감</small>${esc(deadlineDetail(c.deadline))} · ${dLabel(c.deadline)}</div><div class="detailBlock"><small>어떤 기회인가요?</small>${esc(c.summary||'자세한 내용은 공식 모집요강을 확인해 주세요.')}</div><div class="detailBlock"><small>AI 사용 조건</small>${aiLabel(c.ai)}</div>${c.eligibility?'<div class="detailBlock"><small>참가 자격</small>'+esc(c.eligibility)+'</div>':''}${c.benefit||c.prize?'<div class="detailBlock"><small>상금 · 혜택</small>'+esc(c.benefit||c.prize)+'</div>':''}<p class="detailHelp"><a href="/contests/${esc(encodeURIComponent(c.id))}">이 공모전 상세 페이지 열기 ↗</a></p>${extra}<div class="detailActions"><button id="detailSave" class="detailSave" aria-pressed="false"></button>${url?'<a class="apply" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">공식 모집요강 보기 ↗</a>':'<span class="detailApplyUnavailable">공식 링크 확인이 필요해요.</span>'}</div></div></div>`;paintDetailSave();$('#detailSave').onclick=()=>toggleSave(c.id);const poster=$('.detailPoster');if(poster)poster.onerror=()=>{poster.hidden=true};$('#detailModal').classList.add('open');document.body.classList.add('modalOpen');$('.sheet').scrollTop=0;$('#detailClose').focus()}
 function go(id,{historyUpdate=true,focus=false}={}){if(!['home','explore','saved','my'].includes(id))id='home';closeDetail();$$('.screen').forEach(x=>x.classList.toggle('active',x.id===id));$$('[data-go]').forEach(x=>{const active=x.dataset.go===id;x.classList.toggle('on',active);if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});if(historyUpdate){const u=new URL(location.href);u.searchParams.set('view',id);if(u.href!==location.href)history.pushState({view:id},'',u)}window.scrollTo(0,0);visibleCount=24;render();if(id==='my'&&currentUser)loadRewards();if(focus)$('#main').focus({preventScroll:true})}
 // Fetch public display fields only. Load dated opportunities first and keep them on later errors.
-const catalogueFields='id,title,title_ko,title_original,host,category,primary_ai_category,region,deadline,deadline_at,prize,featured,summary,eligibility,url,source_url,created_at,poster_url,is_hot,is_popular,display_order,country_code,country,is_global,ai_policy,ai_badge,benefit,application_url,recommendation_score,tags';
+const catalogueFields='id,opportunity_type,verification_status,official_source_verified,status,title,title_ko,title_original,host,category,primary_ai_category,region,deadline,deadline_at,prize,featured,summary,eligibility,url,source_url,created_at,poster_url,is_hot,is_popular,display_order,country_code,country,is_global,ai_policy,ai_badge,benefit,application_url,recommendation_score,tags';
 async function fetchCatalogue(offset,limit,alternate,signal){
   const options=signal?{signal}:{};
   const r=alternate
     ? await fetch('/api/catalogue?offset='+offset,options)
-    : await req('/rest/v1/contests?status=eq.live&select='+catalogueFields+'&order=deadline.desc.nullslast,id.asc&limit='+limit+'&offset='+offset,
-      {...options,auth:false});
+    : await req('/rest/v1/contests?'+new URLSearchParams({...window.AICHAvailability.filters(),select:catalogueFields,
+      order:'deadline.desc.nullslast,id.asc',limit:String(limit),offset:String(offset)}),{...options,auth:false});
   if(!r.ok)throw Error('Catalogue '+r.status);
   const rows=await r.json();
-  if(!Array.isArray(rows)||(!rows.length&&(!offset||!alternate)))throw Error('Empty or invalid catalogue');
+  if(!Array.isArray(rows)||(!rows.length&&!alternate))throw Error('Empty or invalid catalogue');
   return rows;
 }
 // Prefer the ordinary route. If it stalls, accept the first complete response from either route.
@@ -235,36 +251,79 @@ function cataloguePage(offset,limit,useAlternate){
     start(useAlternate);
   });
 }
-let loadingCatalogue=false;
+let loadingCatalogue=false, lastLoad=0, expiryTimer, lastDay='';
+const refreshEvery=5*60*1000;
+function updateOpenCount(){
+  if(loadState==='ready')$('#cloudState').textContent=openItems().length.toLocaleString('ko-KR')+'개 접수 중 · 연결됨';
+}
+function scheduleExpiry(){
+  clearTimeout(expiryTimer);
+  const now=Date.now();
+  lastDay=kstDate(new Date(now));
+  let next=deadlineBoundary(lastDay);
+  for(const c of contests){
+    const cutoff=deadlineBoundary(c.deadline);
+    if(cutoff>now&&cutoff<next)next=cutoff;
+  }
+  expiryTimer=setTimeout(refreshOpen,Math.max(50,next-now+10));
+}
+function refreshOpen(){
+  const changed=lastDay!==kstDate()||contests.some(c=>!isOpen(c));
+  if(changed){
+    contests=openItems();
+    render();
+    updateOpenCount();
+  }
+  scheduleExpiry();
+  if(!document.hidden && (loadState==='error'||Date.now()-lastLoad>=refreshEvery))load();
+}
+setInterval(()=>{if(!document.hidden)refreshOpen()},60000);
+window.addEventListener('pageshow',e=>{if(e.persisted)refreshOpen()});
 async function load(){
   if(loadingCatalogue)return;
   loadingCatalogue=true;
-  loadState='loading';
+  const background=loadState==='ready';
+  if(!background)loadState='loading';
   const state=$('#cloudState'), notice=$('#connectionNotice');
-  state.textContent='기회 목록 연결 중';
-  notice.hidden=true;
-  render();
+  if(!background){
+    state.textContent='공모전 목록 연결 중';
+    notice.hidden=true;
+    render();
+  }
   const rows=new Map();
-  let useAlternate=false;
+  let useAlternate=!window.AICHAvailability;
   try{
     for(let offset=0;;){
       const limit=offset===0?200:1000;
       const {rows:batch,alternate}=await cataloguePage(offset,limit,useAlternate);
       useAlternate=alternate;
       const before=rows.size;
-      for(const item of batch)rows.set(String(item.id),normalize(item));
-      if(batch.length && before===rows.size)throw Error('Repeated page');
+      for(const item of batch){
+        if(!item||!item.id||canonical(item.id)!==item.id)continue;
+        if(item.status!=='live'||item.verification_status!=='verified'||item.official_source_verified!==true)continue;
+        const isCall=item.opportunity_type==='open_call'&&['AI 영화','AI 영상','AI 이미지'].includes(item.primary_ai_category);
+        if(!isCall&&!['contest','challenge','hackathon'].includes(item.opportunity_type))continue;
+        if(!applicationLink(item.application_url))continue;
+        rows.set(String(item.id),normalize(item));
+      }
+      if(batch.length>=limit && before===rows.size)throw Error('Repeated page');
       if(batch.length<limit)break;
       offset+=batch.length;
-      if(rows.size>contests.length){
-        contests=Array.from(rows.values());
+      if(!background&&rows.size>contests.length){
+        contests=Array.from(rows.values()).filter(isOpen);
         state.textContent=contests.length.toLocaleString('ko-KR')+'개 표시 중 · 계속 불러오는 중';
         if(!before)render();
       }
     }
-    contests=Array.from(rows.values());
+    contests=Array.from(rows.values()).filter(isOpen);
+    if(activeDetail){
+      const current=contests.find(c=>c.id===activeDetail.id);
+      if(!current||current.deadline!==activeDetail.deadline||current.url!==activeDetail.url)closeDetail();
+    }
+    lastLoad=Date.now();
     loadState='ready';
-    state.textContent=contests.length.toLocaleString('ko-KR')+'개의 기회 · 연결됨';
+    notice.hidden=true;
+    updateOpenCount();
   }catch(e){
     loadState='error';
     state.textContent=contests.length?'일부 목록만 표시 중':'목록 연결을 확인해 주세요';
@@ -273,6 +332,7 @@ async function load(){
     console.warn('Contest loading failed',e);
   }finally{
     loadingCatalogue=false;
+    scheduleExpiry();
     render();
   }
 }
@@ -432,7 +492,7 @@ document.addEventListener('keydown',e=>{if(!$('#detailModal').classList.contains
 window.addEventListener('popstate',()=>go(new URL(location.href).searchParams.get('view')||'home',{historyUpdate:false,focus:true}));
 $('#signInBtn').onclick=signIn;$('#signUpBtn').onclick=signUp;$('#resetBtn').onclick=resetPassword;$('#signOutBtn').onclick=signOut;
 $('#checkinBtn').onclick=doCheckin;$('#coffeeClaimBtn').onclick=claimCoffee;$('#awardSubmitBtn').onclick=submitAward;
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(token()||refreshToken())current();else if(currentUser)showGuest();if(loadState==='ready')render();else if(loadState==='error')load()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(token()||refreshToken())current();else if(currentUser)showGuest();refreshOpen()}});
 window.addEventListener('online',()=>{if(loadState==='error')load()});
 window.addEventListener('storage',e=>{
   if(e.key===guestKey&&!currentUser){saved=guestSaves();render()}
