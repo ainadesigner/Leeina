@@ -47,7 +47,7 @@ let visibleCount=24,loadState='loading',activeDetail=null,lastFocus=null,toastTi
 let viewMode=storage.getItem('aich_view')==='list'?'list':'grid';
 const pendingSaves=new Set();
 // Calendar keys must be YYYY-MM-DD regardless of WebView locale data.
-const kstFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
+const KST_OFFSET_MS=9*60*60*1000;
 const deadlineKeyCache=new Map();let todayMinute=-1,todayValue='';
 function kstToday(){const minute=Math.floor(Date.now()/60000);if(minute!==todayMinute){todayMinute=minute;todayValue=kstDate()}return todayValue}
 const ICONS={"search":"<circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"m16 16 4.5 4.5\"/>","arrow":"<path d=\"M5 12h14m-5-5 5 5-5 5\"/>","bookmark":"<path d=\"M6 4h12v17l-6-4-6 4z\"/>","grid":"<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>","home":"<path d=\"m3 10 9-7 9 7v10H3zM9 20v-7h6v7\"/>","user":"<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-2a8 8 0 0 1 16 0v2\"/>","clock":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>","globe":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><ellipse cx=\"12\" cy=\"12\" rx=\"4\" ry=\"9\"/><path d=\"M3 12h18\"/>","list":"<path d=\"M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1\"/>","check":"<path d=\"m5 12 4 4L19 6\"/>","close":"<path d=\"m6 6 12 12M6 18 18 6\"/>","spark":"<path d=\"m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z\"/>"};
@@ -116,7 +116,7 @@ function deadlineDateKey(v){if(!v)return '';if(dateOnly(v))return String(v);if(d
 function days(d){const key=deadlineDateKey(d);if(!key)return null;const [y,m,day]=key.split('-').map(Number),[ty,tm,td]=kstToday().split('-').map(Number);return Math.round((Date.UTC(y,m-1,day)-Date.UTC(ty,tm-1,td))/86400000)}
 function isExpired(d){if(!d)return false;if(dateOnly(d))return String(d)<kstToday();const dt=new Date(d);return !isNaN(dt)&&dt<new Date()}
 function dLabel(d){if(isExpired(d))return '마감';const n=days(d);if(n===null)return '일정 확인';if(n===0)return '오늘 마감';return 'D-'+n}
-function deadlineText(v){const key=deadlineDateKey(v);if(!key)return '모집 일정 확인';return key.replaceAll('-','. ')}
+function deadlineText(v){const key=deadlineDateKey(v);if(!key)return '모집 일정 확인';return key.replace(/-/g,'. ')}
 function aiLabel(v){v=String(v).toLowerCase();if(v.includes('필수')||v.includes('required'))return 'AI 필수';if(/사용 가능|편집 가능|활용 가능/.test(v)||v.includes('allowed')||v==='가능')return 'AI 사용 가능';if(v.includes('일부')||v.includes('limited'))return 'AI 일부 허용';if(v.includes('불가')||v.includes('prohibited'))return 'AI 사용 불가';return 'AI 규정 확인필요'}
 function aiClass(v){const l=aiLabel(v);return l==='AI 규정 확인필요'||l==='AI 사용 불가'?'':'ai'}
 const PRIZE_RATES={KRW:1,USD:1400,EUR:1600,GBP:1900,JPY:9.5,CAD:1020,AUD:920,SGD:1050,MYR:330,CNY:190,TWD:45,CHF:1750,INR:16};
@@ -143,7 +143,7 @@ function filtered(){const q=($('#q').value||'').trim().toLocaleLowerCase(),ai=$(
   if(status==='all'&&q)sorted.sort((a,b)=>Number(isExpired(a.deadline))-Number(isExpired(b.deadline)));
   return sorted;
 }
-function render(){categories();renderFilters();const f=filtered();$('#resultCount').textContent=f.length.toLocaleString('ko-KR');$('#prizeGuide').hidden=$('#sortFilter').value!=='prize';const noRows=loadState==='loading'?empty('기회를 불러오고 있어요.','잠시만 기다려 주세요.'):loadState==='error'?empty(contests.length?'나머지 목록을 불러오지 못했어요.':'기회 목록을 불러오지 못했어요.','연결을 확인하고 다시 시도해 주세요.','<button data-retry>다시 불러오기</button>'):empty('조건에 맞는 기회가 없어요.','검색어를 바꾸거나 필터를 조금 넓혀 보세요.','<button data-reset>필터 초기화</button>');$('#all').innerHTML=f.length?f.slice(0,visibleCount).map(card).join(''):noRows;$('#loadMore').hidden=f.length<=visibleCount;$('#shownCount').textContent=f.length?Math.min(visibleCount,f.length)+' / '+f.length+'개 확인 중':'';const allOpen=openItems(),open=categoryItems(allOpen),picks=chooseDaily(open,6),deadlines=sortItems(open.filter(c=>days(c.deadline)!==null),'deadline').slice(0,4),globals=chooseDaily(open.filter(c=>c.global),3);$('#openCount').textContent=loadState==='ready'?allOpen.length.toLocaleString('ko-KR'):allOpen.length?allOpen.length+'+':'—';$('#dailyPicks').innerHTML=picks.length?picks.map(card).join(''):noRows;$('#deadlineGrid').innerHTML=deadlines.length?deadlines.map(card).join(''):loadState==='ready'?empty('마감일이 등록된 기회가 없어요.','다른 분야의 기회도 살펴보세요.'):noRows;$('#globalGrid').innerHTML=globals.length?globals.map(card).join(''):loadState==='ready'?empty('이 분야의 글로벌 기회를 준비 중이에요.','전체 분야에서 더 많은 기회를 살펴보세요.'):noRows;renderSaved(noRows);setView(viewMode);bindCards();paintDetailSave()}
+function render(){categories();renderFilters();const f=filtered();$('#resultCount').textContent=f.length.toLocaleString('ko-KR');$('#prizeGuide').hidden=$('#sortFilter').value!=='prize';const noRows=loadState==='loading'?empty('기회를 불러오고 있어요.','연결이 느리면 간편 목록을 이용해 보세요.','<a href="/opportunities">간편 목록 열기 ↗</a>'):loadState==='error'?empty(contests.length?'나머지 목록을 불러오지 못했어요.':'기회 목록을 불러오지 못했어요.','연결을 확인하고 다시 시도해 주세요.','<button data-retry>다시 불러오기</button><a href="/opportunities">간편 목록 열기 ↗</a>'):empty('조건에 맞는 기회가 없어요.','검색어를 바꾸거나 필터를 조금 넓혀 보세요.','<button data-reset>필터 초기화</button>');$('#all').innerHTML=f.length?f.slice(0,visibleCount).map(card).join(''):noRows;$('#loadMore').hidden=f.length<=visibleCount;$('#shownCount').textContent=f.length?Math.min(visibleCount,f.length)+' / '+f.length+'개 확인 중':'';const allOpen=openItems(),open=categoryItems(allOpen),picks=chooseDaily(open,6),deadlines=sortItems(open.filter(c=>days(c.deadline)!==null),'deadline').slice(0,4),globals=chooseDaily(open.filter(c=>c.global),3);$('#openCount').textContent=loadState==='ready'?allOpen.length.toLocaleString('ko-KR'):allOpen.length?allOpen.length+'+':'—';$('#dailyPicks').innerHTML=picks.length?picks.map(card).join(''):noRows;$('#deadlineGrid').innerHTML=deadlines.length?deadlines.map(card).join(''):loadState==='ready'?empty('마감일이 등록된 기회가 없어요.','다른 분야의 기회도 살펴보세요.'):noRows;$('#globalGrid').innerHTML=globals.length?globals.map(card).join(''):loadState==='ready'?empty('이 분야의 글로벌 기회를 준비 중이에요.','전체 분야에서 더 많은 기회를 살펴보세요.'):noRows;renderSaved(noRows);setView(viewMode);bindCards();paintDetailSave()}
 function renderSaved(noRows){
   const visible=sortItems(contests.filter(c=>saved.has(c.id)),'deadline');
   const missing=loadState==='ready'?saved.size-visible.length:0;
@@ -194,20 +194,46 @@ async function toggleSave(id){
 function showDetail(c){if(!c)return;activeDetail=c;const img=safeUrl(c.image),url=safeUrl(c.source)||safeUrl(c.url),apply=applicationLink(c.url);
   const extra=apply&&apply!==url?'<p class="detailHelp"><a href="'+esc(apply)+'" target="_blank" rel="noopener noreferrer">'+(apply.startsWith('mailto:')?'이메일 접수처 · '+esc(apply.slice(7)):'신청 페이지 바로가기 ↗')+'</a></p>':'';
   $('#detailBody').innerHTML=`<div class="detailLayout"><div class="detailVisual">${img?`<img class="detailPoster" src="${esc(img)}" alt="${esc(c.title)} 포스터" referrerpolicy="no-referrer">`:'<div class="fallback"><b>AI / HUB</b><span>'+esc(c.category)+'</span></div>'}<p class="detailHelp">일정과 참가 조건은 변경될 수 있습니다.<br>지원 전 공식 모집요강을 확인해 주세요.</p></div><div class="detailContent"><div class="cardTags"><span class="badge ${aiClass(c.ai)}">${aiLabel(c.ai)}</span><span class="badge category">${esc(c.category)}</span><span class="dday ${isExpired(c.deadline)?'closed':''}">${dLabel(c.deadline)}</span></div><h2 id="detailTitle" class="detailTitle">${esc(c.title)}</h2><div class="detailBlock"><small>주최 · 모집 지역</small>${esc(c.host||'주최기관 확인')}${c.country?' · '+esc(c.country):''}</div><div class="detailBlock"><small>모집 마감</small>${esc(deadlineText(c.deadline))} · ${dLabel(c.deadline)}</div><div class="detailBlock"><small>어떤 기회인가요?</small>${esc(c.summary||'자세한 내용은 공식 모집요강을 확인해 주세요.')}</div><div class="detailBlock"><small>AI 사용 조건</small>${aiLabel(c.ai)}</div>${c.eligibility?'<div class="detailBlock"><small>참가 자격</small>'+esc(c.eligibility)+'</div>':''}${c.benefit||c.prize?'<div class="detailBlock"><small>상금 · 혜택</small>'+esc(c.benefit||c.prize)+'</div>':''}<p class="detailHelp"><a href="/contests/${esc(encodeURIComponent(c.id))}">이 공모전 상세 페이지 열기 ↗</a></p>${extra}<div class="detailActions"><button id="detailSave" class="detailSave" aria-pressed="false"></button>${url?'<a class="apply" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">공식 모집요강 보기 ↗</a>':'<span class="detailApplyUnavailable">공식 링크 확인이 필요해요.</span>'}</div></div></div>`;paintDetailSave();$('#detailSave').onclick=()=>toggleSave(c.id);const poster=$('.detailPoster');if(poster)poster.onerror=()=>{poster.hidden=true};$('#detailModal').classList.add('open');document.body.classList.add('modalOpen');$('.sheet').scrollTop=0;$('#detailClose').focus()}
-function go(id,{historyUpdate=true,focus=false}={}){if(!['home','explore','saved','my'].includes(id))id='home';closeDetail();$$('.screen').forEach(x=>x.classList.toggle('active',x.id===id));$$('[data-go]').forEach(x=>{const active=x.dataset.go===id;x.classList.toggle('on',active);if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});if(historyUpdate){const u=new URL(location.href);u.searchParams.set('view',id);if(u.href!==location.href)history.pushState({view:id},'',u)}window.scrollTo({top:0,behavior:'instant'});visibleCount=24;render();if(id==='my'&&currentUser)loadRewards();if(focus)$('#main').focus({preventScroll:true})}
+function go(id,{historyUpdate=true,focus=false}={}){if(!['home','explore','saved','my'].includes(id))id='home';closeDetail();$$('.screen').forEach(x=>x.classList.toggle('active',x.id===id));$$('[data-go]').forEach(x=>{const active=x.dataset.go===id;x.classList.toggle('on',active);if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});if(historyUpdate){const u=new URL(location.href);u.searchParams.set('view',id);if(u.href!==location.href)history.pushState({view:id},'',u)}window.scrollTo(0,0);visibleCount=24;render();if(id==='my'&&currentUser)loadRewards();if(focus)$('#main').focus({preventScroll:true})}
 // Fetch public display fields only. Load dated opportunities first and keep them on later errors.
 const catalogueFields='id,title,title_ko,title_original,host,category,primary_ai_category,region,deadline,deadline_at,prize,featured,summary,eligibility,url,source_url,created_at,poster_url,is_hot,is_popular,display_order,country_code,country,is_global,ai_policy,ai_badge,benefit,application_url,recommendation_score,tags';
-async function cataloguePage(offset,limit){
-  const controller=typeof AbortController==='function'?new AbortController():null;
-  const timer=controller?setTimeout(()=>controller.abort(),20000):null;
-  try {
-    const r=await req('/rest/v1/contests?status=eq.live&select='+catalogueFields+'&order=deadline.desc.nullslast,id.asc&limit='+limit+'&offset='+offset,
-      {auth:false,...(controller?{signal:controller.signal}:{})});
-    if(!r.ok)throw new Error('DB '+r.status);
-    const rows=await r.json();
-    if(!Array.isArray(rows))throw Error('Invalid data');
-    return rows;
-  } finally {clearTimeout(timer)}
+async function fetchCatalogue(offset,limit,alternate,signal){
+  const options=signal?{signal}:{};
+  const r=alternate
+    ? await fetch('/api/catalogue?offset='+offset,options)
+    : await req('/rest/v1/contests?status=eq.live&select='+catalogueFields+'&order=deadline.desc.nullslast,id.asc&limit='+limit+'&offset='+offset,
+      {...options,auth:false});
+  if(!r.ok)throw Error('Catalogue '+r.status);
+  const rows=await r.json();
+  if(!Array.isArray(rows)||(!rows.length&&(!offset||!alternate)))throw Error('Empty or invalid catalogue');
+  return rows;
+}
+// Prefer the ordinary route. If it stalls, accept the first complete response from either route.
+function cataloguePage(offset,limit,useAlternate){
+  return new Promise((resolve,reject)=>{
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    let finished=false,otherStarted=false,failures=0;
+    const fallbackTimer=setTimeout(()=>start(!useAlternate),4500);
+    const deadline=setTimeout(()=>finish(null,Error('Catalogue timeout')),20000);
+    function finish(rows,error){
+      if(finished)return;
+      finished=true;
+      clearTimeout(fallbackTimer);
+      clearTimeout(deadline);
+      if(controller)controller.abort();
+      if(error)reject(error);else resolve(rows);
+    }
+    function start(alternate){
+      if(finished||(alternate!==useAlternate&&otherStarted))return;
+      if(alternate!==useAlternate)otherStarted=true;
+      fetchCatalogue(offset,limit,alternate,controller?.signal).then(rows=>finish({rows,alternate})).catch(error=>{
+        if(finished)return;
+        if(++failures===2)finish(null,error);
+        else if(!otherStarted)start(!useAlternate);
+      });
+    }
+    start(useAlternate);
+  });
 }
 let loadingCatalogue=false;
 async function load(){
@@ -219,10 +245,12 @@ async function load(){
   notice.hidden=true;
   render();
   const rows=new Map();
+  let useAlternate=false;
   try{
     for(let offset=0;;){
       const limit=offset===0?200:1000;
-      const batch=await cataloguePage(offset,limit);
+      const {rows:batch,alternate}=await cataloguePage(offset,limit,useAlternate);
+      useAlternate=alternate;
       const before=rows.size;
       for(const item of batch)rows.set(String(item.id),normalize(item));
       if(batch.length && before===rows.size)throw Error('Repeated page');
@@ -309,9 +337,7 @@ async function signUp(){const name=$('#authName').value.trim(),email=$('#authEma
 async function resetPassword(){const email=$('#authEmail').value.trim(),msg=$('#authMsg');if(!email){msg.textContent='먼저 가입한 이메일을 입력해 주세요.';return}msg.textContent='재설정 메일을 보내는 중...';try{const redirect=location.origin+'/?password_recovery=1';const r=await req('/auth/v1/recover?redirect_to='+encodeURIComponent(redirect),{auth:false,method:'POST',body:JSON.stringify({email})});msg.textContent=r.ok?'비밀번호 재설정 메일을 보냈습니다.':'재설정 메일 발송에 실패했습니다.'}catch(_){msg.textContent='서버 연결에 실패했습니다.'}}
 function signOut(){clearSession();location.reload()}
 function kstDate(d=new Date()){
-  const fields={};
-  for(const {type,value} of kstFormatter.formatToParts(d))fields[type]=value;
-  return fields.year+'-'+fields.month+'-'+fields.day;
+  return new Date(d.getTime()+KST_OFFSET_MS).toISOString().slice(0,10);
 }
 function monthKey(){return kstDate().slice(0,7)}
 function calcStreak(dateRows){const set=new Set(dateRows.map(x=>x.checkin_date));let cursor=new Date();const today=kstDate(cursor);if(!set.has(today))cursor=new Date(cursor.getTime()-86400000);let n=0;for(let i=0;i<365;i++){const k=kstDate(cursor);if(!set.has(k))break;n++;cursor=new Date(cursor.getTime()-86400000)}return n}
@@ -406,7 +432,8 @@ document.addEventListener('keydown',e=>{if(!$('#detailModal').classList.contains
 window.addEventListener('popstate',()=>go(new URL(location.href).searchParams.get('view')||'home',{historyUpdate:false,focus:true}));
 $('#signInBtn').onclick=signIn;$('#signUpBtn').onclick=signUp;$('#resetBtn').onclick=resetPassword;$('#signOutBtn').onclick=signOut;
 $('#checkinBtn').onclick=doCheckin;$('#coffeeClaimBtn').onclick=claimCoffee;$('#awardSubmitBtn').onclick=submitAward;
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(token()||refreshToken())current();else if(currentUser)showGuest();if(loadState==='ready')render()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(token()||refreshToken())current();else if(currentUser)showGuest();if(loadState==='ready')render();else if(loadState==='error')load()}});
+window.addEventListener('online',()=>{if(loadState==='error')load()});
 window.addEventListener('storage',e=>{
   if(e.key===guestKey&&!currentUser){saved=guestSaves();render()}
   if(e.key===null||e.key===SESSION_KEYS.access){
